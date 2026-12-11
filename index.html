@@ -163,9 +163,8 @@ function addItem(text,secId,qty=1){
   const f=find(name);
   const pt=f?f.pt:name.charAt(0).toUpperCase()+name.slice(1);
   const ex=S.items.find(i=>!i.done&&norm(i.pt)===norm(pt));
-  if(ex){ex.qty+=qty;if(collapsed.delete(ex.sec))saveCol();save();render();R.item(ex);return}
+  if(ex){ex.qty+=qty;save();render();R.item(ex);return}
   const sec=secId&&secId!=='auto'?secId:autoSec(pt,f);
-  if(collapsed.delete(sec))saveCol();   // show the aisle you just added to
   const it={id:uid(),sec,pt,en:f?f.en:'',qty,price:f&&f.price?f.price:0,note:unit,done:false,t:Date.now()};
   S.items.push(it);save();render();R.item(it)}
 
@@ -191,7 +190,7 @@ function vList(){
     const its=S.items.filter(i=>i.sec===s.id).sort((a,b)=>a.done-b.done||(sortAZ?a.pt.localeCompare(b.pt,'pt',{sensitivity:'base',numeric:true}):0));
     if(!its.length)return;
     const shut=collapsed.has(s.id),nd=its.filter(i=>i.done).length;
-    h+=`<div class="sec${shut?' shut':''}"><h2><button class="sh" aria-expanded="${!shut}" onclick="togSec('${s.id}')"><span><span class="chev">▾</span>${esc(secName(s))}</span><span>${nd===its.length?'✓ ':''}${nd}/${its.length}</span></button></h2>`+(shut?'':its.map(i=>`<div class="it ${i.done?'done':''}"><button class="chk" onclick="tog('${i.id}')">${i.done?'✓':''}</button><div class="nm" onclick="edit('${i.id}')"><b>${i.qty>1?i.qty+'× ':''}${esc(i.pt)}</b>${i.en?`<small>${esc(i.en)}</small>`:''}${i.note?`<small>📝 ${esc(i.note)}</small>`:''}</div><div class="pr">${i.price?eur(i.qty*i.price):''}</div></div>`).join(''))+`</div>`;
+    h+=`<div class="sec${shut?' shut':''}"><h2><button class="sh" aria-expanded="${!shut}" onclick="togSec('${s.id}')"><span><span class="chev">▾</span>${esc(secName(s))}</span><span>${nd===its.length?'✓ ':''}${nd}/${its.length}</span></button></h2>`+(shut?its.filter(i=>!i.done):its).map(i=>`<div class="it ${i.done?'done':''}"><button class="chk" onclick="tog('${i.id}')">${i.done?'✓':''}</button><div class="nm" onclick="edit('${i.id}')"><b>${i.qty>1?i.qty+'× ':''}${esc(i.pt)}</b>${i.en?`<small>${esc(i.en)}</small>`:''}${i.note?`<small>📝 ${esc(i.note)}</small>`:''}</div><div class="pr">${i.price?eur(i.qty*i.price):''}</div></div>`).join('')+`</div>`;
   });
   if(S.items.some(i=>i.done))h+=`<button class="ghost" style="width:100%" onclick="clearDone()">Limpar comprados · Clear bought</button>`;
   return h}
