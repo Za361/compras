@@ -36,6 +36,11 @@ button{font:inherit;cursor:pointer}
 .ghost.warn{border-color:var(--wa);color:var(--wa);font-weight:600}
 .sec{background:var(--card);border:1px solid var(--bd);border-radius:14px;margin:12px 0;overflow:hidden}
 .sec h2{font-size:13px;letter-spacing:.04em;text-transform:uppercase;margin:0;padding:10px 12px;color:var(--mu);display:flex;justify-content:space-between}
+.sec h2:has(.sh){padding:0}
+.sh{all:unset;box-sizing:border-box;width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px;cursor:pointer;-webkit-user-select:none;user-select:none}
+.sh:focus-visible{outline:2px solid var(--ac);outline-offset:-2px;border-radius:14px}
+.chev{display:inline-block;width:1.1em;font-size:17px;line-height:1;vertical-align:-2px;text-align:center;margin-right:4px;transition:transform .15s}
+.shut .chev{transform:rotate(-90deg)}
 .secf{border-color:var(--ac)}
 .secf .fb{padding:0 12px 12px}
 .secf label:first-child{margin-top:0}
@@ -83,6 +88,10 @@ if(!S.learn)S.learn={};   // name → aisle, learned when you move an item to an
 let tab='list',secEdit=null,rec=null;
 // A–Z inside each aisle is the default; the button switches to "order added". Saved per phone.
 let sortAZ=true;try{sortAZ=localStorage.getItem('pd-az2')!=='0'}catch(e){}
+// Collapsed aisles in the List tab (tap the aisle name). Saved per phone.
+let collapsed=new Set();try{collapsed=new Set(JSON.parse(localStorage.getItem('pd-col')||'[]'))}catch(e){}
+const saveCol=()=>{try{localStorage.setItem('pd-col',JSON.stringify([...collapsed]))}catch(e){}};
+function togSec(id){collapsed.has(id)?collapsed.delete(id):collapsed.add(id);saveCol();render(true)}
 function toggleAZ(){sortAZ=!sortAZ;try{localStorage.setItem('pd-az2',sortAZ?'1':'0')}catch(e){}render(true);say(sortAZ?'Itens por ordem alfabética · Items sorted A–Z':'Itens pela ordem em que foram adicionados · Items in the order added',3000)}
 const save=()=>{try{localStorage.setItem('pd',JSON.stringify(S))}catch(e){}};
 // Remote sync hooks: no-ops until the Firebase module below connects (app still works fully offline/local).
@@ -154,8 +163,9 @@ function addItem(text,secId,qty=1){
   const f=find(name);
   const pt=f?f.pt:name.charAt(0).toUpperCase()+name.slice(1);
   const ex=S.items.find(i=>!i.done&&norm(i.pt)===norm(pt));
-  if(ex){ex.qty+=qty;save();render();R.item(ex);return}
+  if(ex){ex.qty+=qty;if(collapsed.delete(ex.sec))saveCol();save();render();R.item(ex);return}
   const sec=secId&&secId!=='auto'?secId:autoSec(pt,f);
+  if(collapsed.delete(sec))saveCol();   // show the aisle you just added to
   const it={id:uid(),sec,pt,en:f?f.en:'',qty,price:f&&f.price?f.price:0,note:unit,done:false,t:Date.now()};
   S.items.push(it);save();render();R.item(it)}
 
@@ -180,7 +190,8 @@ function vList(){
   S.sections.forEach(s=>{
     const its=S.items.filter(i=>i.sec===s.id).sort((a,b)=>a.done-b.done||(sortAZ?a.pt.localeCompare(b.pt,'pt',{sensitivity:'base',numeric:true}):0));
     if(!its.length)return;
-    h+=`<div class="sec"><h2><span>${esc(secName(s))}</span><span>${its.filter(i=>i.done).length}/${its.length}</span></h2>`+its.map(i=>`<div class="it ${i.done?'done':''}"><button class="chk" onclick="tog('${i.id}')">${i.done?'✓':''}</button><div class="nm" onclick="edit('${i.id}')"><b>${i.qty>1?i.qty+'× ':''}${esc(i.pt)}</b>${i.en?`<small>${esc(i.en)}</small>`:''}${i.note?`<small>📝 ${esc(i.note)}</small>`:''}</div><div class="pr">${i.price?eur(i.qty*i.price):''}</div></div>`).join('')+`</div>`;
+    const shut=collapsed.has(s.id),nd=its.filter(i=>i.done).length;
+    h+=`<div class="sec${shut?' shut':''}"><h2><button class="sh" aria-expanded="${!shut}" onclick="togSec('${s.id}')"><span><span class="chev">▾</span>${esc(secName(s))}</span><span>${nd===its.length?'✓ ':''}${nd}/${its.length}</span></button></h2>`+(shut?'':its.map(i=>`<div class="it ${i.done?'done':''}"><button class="chk" onclick="tog('${i.id}')">${i.done?'✓':''}</button><div class="nm" onclick="edit('${i.id}')"><b>${i.qty>1?i.qty+'× ':''}${esc(i.pt)}</b>${i.en?`<small>${esc(i.en)}</small>`:''}${i.note?`<small>📝 ${esc(i.note)}</small>`:''}</div><div class="pr">${i.price?eur(i.qty*i.price):''}</div></div>`).join(''))+`</div>`;
   });
   if(S.items.some(i=>i.done))h+=`<button class="ghost" style="width:100%" onclick="clearDone()">Limpar comprados · Clear bought</button>`;
   return h}
