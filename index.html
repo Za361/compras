@@ -41,6 +41,10 @@ button{font:inherit;cursor:pointer}
 .sh:focus-visible{outline:2px solid var(--ac);outline-offset:-2px;border-radius:14px}
 .chev{display:inline-block;width:1.1em;font-size:17px;line-height:1;vertical-align:-2px;text-align:center;margin-right:4px;transition:transform .15s}
 .shut .chev{transform:rotate(-90deg)}
+.lb{display:flex;gap:6px;align-items:center;margin-bottom:10px}
+.lc{display:flex;gap:6px;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none}.lc::-webkit-scrollbar{display:none}
+.lc button{flex:none;border-radius:20px;padding:9px 14px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb>button{flex:none;padding:9px 12px}
 .secf{border-color:var(--ac)}
 .secf .fb{padding:0 12px 12px}
 .secf label:first-child{margin-top:0}
@@ -85,6 +89,8 @@ let S;try{S=JSON.parse(localStorage.getItem('pd')||'null')}catch(e){}
 if(!S)S={v:2,sections:DEF.map(d=>({id:d[0],pt:d[1],en:d[2]})),items:[],usual:[]};
 S.items.forEach((i,k)=>{if(!i.t)i.t=Date.now()+k});
 if(!S.learn)S.learn={};   // name → aisle, learned when you move an item to another aisle
+if(!S.lists)S.lists={};   // extra lists (holidays, parties…): id → {name,t}. Items carry l=<list id>; no l = the regular list
+let cur='main',listEdit=null;try{cur=localStorage.getItem('pd-cur')||'main'}catch(e){}
 let tab='list',secEdit=null,rec=null;
 // A–Z inside each aisle is the default; the button switches to "order added". Saved per phone.
 let sortAZ=true;try{sortAZ=localStorage.getItem('pd-az2')!=='0'}catch(e){}
@@ -95,7 +101,7 @@ function togSec(id){collapsed.has(id)?collapsed.delete(id):collapsed.add(id);sav
 function toggleAZ(){sortAZ=!sortAZ;try{localStorage.setItem('pd-az2',sortAZ?'1':'0')}catch(e){}render(true);say(sortAZ?'Itens por ordem alfabética · Items sorted A–Z':'Itens pela ordem em que foram adicionados · Items in the order added',3000)}
 const save=()=>{try{localStorage.setItem('pd',JSON.stringify(S))}catch(e){}};
 // Remote sync hooks: no-ops until the Firebase module below connects (app still works fully offline/local).
-const R={item(){},del(){},field(){}};
+const R={item(){},del(){},field(){},list(){},delList(){},move(){}};
 const $=id=>document.getElementById(id);
 const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
 const eur=n=>n.toFixed(2).replace('.',',')+' €';
@@ -157,46 +163,76 @@ function otherSec(){let s=S.sections.find(x=>x.id==='outros');
 function autoSec(pt,f){const ok=id=>id&&S.sections.some(s=>s.id===id)?id:null;
   return ok(S.learn[norm(pt)])||ok(f&&f.sec)||ok(guessSec(pt))||otherSec()}
 
+/* ---------- Several lists ---------- */
+const lof=i=>i.l||'main';
+const inCur=()=>S.items.filter(i=>lof(i)===cur);
+const listName=id=>(S.lists[id]&&S.lists[id].name)||'Regular';
+const listIds=()=>['main',...Object.keys(S.lists).filter(k=>k!=='main').sort((a,b)=>(S.lists[a].t||0)-(S.lists[b].t||0))];
+const tagList=it=>{if(cur!=='main')it.l=cur;return it};
+function setCur(id){cur=id;listEdit=null;try{localStorage.setItem('pd-cur',id)}catch(e){}}
+function pick(id){setCur(id);render()}
+function listBar(){
+  const left=id=>S.items.filter(i=>lof(i)===id&&!i.done).length;
+  let h=`<div class="lb"><div class="lc" id="lc">${listIds().map(id=>`<button class="ghost ${id===cur?'on':''}" aria-pressed="${id===cur}" onclick="pick('${id}')">${esc(listName(id))}${left(id)?' · '+left(id):''}</button>`).join('')}</div><button class="ghost" aria-label="Editar lista · Edit list" onclick="listEdit=cur;render()">✎</button><button class="ghost" aria-label="Nova lista · New list" onclick="listEdit='new';render()">+ Lista</button></div>`;
+  if(listEdit!==null){const isNew=listEdit==='new',n=isNew?0:inCur().length;
+    h+=`<form class="sec secf" onsubmit="saveList(event)" autocomplete="off"><h2>${isNew?'Nova lista · New list':'Editar lista · Edit list'}</h2><div class="fb"><label for="ln">Nome · Name</label><input id="ln" required maxlength="40" value="${isNew?'':esc(listName(cur))}" placeholder="ex.: Férias, Natal, Jantar…">
+    <div class="row" style="margin-top:12px">${!isNew&&cur!=='main'?`<button type="button" class="ghost" aria-label="Apagar lista · Delete list" onclick="delList(this)">🗑</button>`:''}<button type="button" class="ghost" onclick="listEdit=null;render()">Cancelar · Cancel</button><button class="btn" style="flex:1">Guardar · Save</button></div>
+    ${n&&cur!=='main'?`<small class="hint">Apagar a lista apaga também os seus itens (${n}). · Deleting the list also deletes its ${n} item(s).</small>`:''}</div></form>`}
+  return h}
+function saveList(e){
+  e.preventDefault();const name=$('ln').value.trim();if(!name)return;
+  const id=listEdit==='new'?uid():cur;
+  S.lists[id]={name,t:(S.lists[id]&&S.lists[id].t)||Date.now()};
+  setCur(id);save();render();R.list(id)}
+function delList(b){
+  if(!b.dataset.c){b.dataset.c=1;b.textContent='Apagar? · Delete?';b.classList.add('warn');return}
+  const id=cur,its=inCur();if(id==='main')return;
+  S.items=S.items.filter(i=>lof(i)!==id);delete S.lists[id];setCur('main');save();render();R.delList(id,its)}
+
 function addItem(text,secId,qty=1){
   text=text.trim();if(!text)return;
   const{name,unit}=core(text);if(!name)return;
   const f=find(name);
   const pt=f?f.pt:name.charAt(0).toUpperCase()+name.slice(1);
-  const ex=S.items.find(i=>!i.done&&norm(i.pt)===norm(pt));
+  const ex=inCur().find(i=>!i.done&&norm(i.pt)===norm(pt));
   if(ex){ex.qty+=qty;save();render();R.item(ex);return}
   const sec=secId&&secId!=='auto'?secId:autoSec(pt,f);
-  const it={id:uid(),sec,pt,en:f?f.en:'',qty,price:f&&f.price?f.price:0,note:unit,done:false,t:Date.now()};
+  const it=tagList({id:uid(),sec,pt,en:f?f.en:'',qty,price:f&&f.price?f.price:0,note:unit,done:false,t:Date.now()});
   S.items.push(it);save();render();R.item(it)}
 
 function render(remote){
+  const its=inCur(),lx=$('lc')?$('lc').scrollLeft:0;
   // keep whatever is being typed when a remote update re-renders the screen
-  const keep=remote?['ni','ns','sp','se'].map(k=>{const e=$(k);return e&&[k,e.value]}).filter(Boolean):[],fo=remote&&document.activeElement&&document.activeElement.id;
-  $('tabs').innerHTML=[['list','Lista · List'],['usual','Habituais · Usual'],['sec','Secções · Aisles']].map(t=>`<button class="${tab===t[0]?'on':''}" onclick="tab='${t[0]}';secEdit=null;render()">${t[1]}</button>`).join('');
+  const keep=remote?['ni','ns','sp','se','ln'].map(k=>{const e=$(k);return e&&[k,e.value]}).filter(Boolean):[],fo=remote&&document.activeElement&&document.activeElement.id;
+  $('tabs').innerHTML=[['list','Lista · List'],['usual','Habituais · Usual'],['sec','Secções · Aisles']].map(t=>`<button class="${tab===t[0]?'on':''}" onclick="tab='${t[0]}';secEdit=null;listEdit=null;render()">${t[1]}</button>`).join('');
   $('view').innerHTML=tab==='list'?vList():tab==='usual'?vUsual():vSec();
-  const tot=S.items.reduce((a,i)=>a+i.qty*i.price,0),cart=S.items.filter(i=>i.done).reduce((a,i)=>a+i.qty*i.price,0);
-  $('tt').textContent=eur(tot);$('tc').textContent=eur(cart);$('tcl').textContent=S.items.filter(i=>i.done).length+'/'+S.items.length;
+  const lc=$('lc');if(lc){lc.scrollLeft=lx;const on=lc.querySelector('.on');if(!remote&&on)on.scrollIntoView({block:'nearest',inline:'nearest'})}
+  const tot=its.reduce((a,i)=>a+i.qty*i.price,0),cart=its.filter(i=>i.done).reduce((a,i)=>a+i.qty*i.price,0);
+  $('tt').textContent=eur(tot);$('tc').textContent=eur(cart);$('tcl').textContent=its.filter(i=>i.done).length+'/'+its.length;
   keep.forEach(([k,v])=>{const e=$(k);if(e)e.value=v});
   if(remote){if(fo&&$(fo))$(fo).focus()}
+  else if(listEdit!==null&&$('ln'))$('ln').focus();
   else if(tab==='sec'&&secEdit!==null){const f=$('sp');if(f){f.focus();f.closest('form').scrollIntoView({block:'nearest'})}}
 }
 function vList(){
   const opts=S.sections.map(s=>`<option value="${s.id}">${esc(secName(s))}</option>`).join('');
   const dl=[...S.usual,...DICT].map(x=>`<option value="${esc(x.pt)}">${esc(x.en)}</option>`).join('');
-  let h=`<div class="row"><input id="ni" list="dl" placeholder="Adicionar · Add item…" autocomplete="off" enterkeyhint="done" onkeydown="if(event.key==='Enter')go()"><button class="ghost mic ${rec?'rec':''}" id="mic" aria-label="Ditar · Dictate" onclick="voice()">🎤</button><button class="btn" aria-label="Adicionar · Add" onclick="go()">+</button></div>
+  const all=inCur();
+  let h=listBar()+`<div class="row"><input id="ni" list="dl" placeholder="Adicionar · Add item…" autocomplete="off" enterkeyhint="done" onkeydown="if(event.key==='Enter')go()"><button class="ghost mic ${rec?'rec':''}" id="mic" aria-label="Ditar · Dictate" onclick="voice()">🎤</button><button class="btn" aria-label="Adicionar · Add" onclick="go()">+</button></div>
   <datalist id="dl">${dl}</datalist>
   <div class="row" style="margin-top:6px"><select id="ns"><option value="auto">Secção automática · Auto aisle</option>${opts}</select><button class="ghost az ${sortAZ?'on':''}" aria-pressed="${sortAZ}" title="Ordenar A–Z dentro de cada secção · Sort A–Z within each aisle" onclick="toggleAZ()">A–Z</button></div>`;
-  if(!S.items.length)h+=`<div class="empty">Lista vazia · Empty list<br><small>Escreva, fale ou use os Habituais.</small></div>`;
+  if(!all.length)h+=`<div class="empty">Lista vazia · Empty list<br><small>Escreva, fale ou use os Habituais.</small></div>`;
   S.sections.forEach(s=>{
-    const its=S.items.filter(i=>i.sec===s.id).sort((a,b)=>a.done-b.done||(sortAZ?a.pt.localeCompare(b.pt,'pt',{sensitivity:'base',numeric:true}):0));
+    const its=all.filter(i=>i.sec===s.id).sort((a,b)=>a.done-b.done||(sortAZ?a.pt.localeCompare(b.pt,'pt',{sensitivity:'base',numeric:true}):0));
     if(!its.length)return;
     const shut=collapsed.has(s.id),nd=its.filter(i=>i.done).length;
     h+=`<div class="sec${shut?' shut':''}"><h2><button class="sh" aria-expanded="${!shut}" onclick="togSec('${s.id}')"><span><span class="chev">▾</span>${esc(secName(s))}</span><span>${nd===its.length?'✓ ':''}${nd}/${its.length}</span></button></h2>`+(shut?its.filter(i=>!i.done):its).map(i=>`<div class="it ${i.done?'done':''}"><button class="chk" onclick="tog('${i.id}')">${i.done?'✓':''}</button><div class="nm" onclick="edit('${i.id}')"><b>${i.qty>1?i.qty+'× ':''}${esc(i.pt)}</b>${i.en?`<small>${esc(i.en)}</small>`:''}${i.note?`<small>📝 ${esc(i.note)}</small>`:''}</div><div class="pr">${i.price?eur(i.qty*i.price):''}</div></div>`).join('')+`</div>`;
   });
-  if(S.items.some(i=>i.done))h+=`<button class="ghost" style="width:100%" onclick="clearDone()">Limpar comprados · Clear bought</button>`;
+  if(all.some(i=>i.done))h+=`<button class="ghost" style="width:100%" onclick="clearDone()">Limpar comprados · Clear bought</button>`;
   return h}
 function vUsual(){
-  if(!S.usual.length)return`<div class="empty">Ainda sem habituais.<br>Abra um item na lista e escolha ★.<br><small>No usual items yet. Open an item and tap ★.</small></div>`;
-  return S.usual.map((u,i)=>`<div class="sec"><div class="it" style="border:0"><div class="nm"><b>${esc(u.pt)}</b>${u.en?`<small>${esc(u.en)}</small>`:''}</div><div class="pr">${u.price?eur(u.price):''}</div><button class="btn" onclick="addU(${i})">+</button><button class="ghost" onclick="S.usual.splice(${i},1);save();render();R.field('usual')">✕</button></div></div>`).join('')}
+  if(!S.usual.length)return listBar()+`<div class="empty">Ainda sem habituais.<br>Abra um item na lista e escolha ★.<br><small>No usual items yet. Open an item and tap ★.</small></div>`;
+  return listBar()+S.usual.map((u,i)=>`<div class="sec"><div class="it" style="border:0"><div class="nm"><b>${esc(u.pt)}</b>${u.en?`<small>${esc(u.en)}</small>`:''}</div><div class="pr">${u.price?eur(u.price):''}</div><button class="btn" onclick="addU(${i})">+</button><button class="ghost" onclick="S.usual.splice(${i},1);save();render();R.field('usual')">✕</button></div></div>`).join('')}
 
 /* ---------- Aisles: in-page forms instead of prompt() ---------- */
 function vSec(){
@@ -228,8 +264,8 @@ function mv(i,d){const j=i+d;if(j<0||j>=S.sections.length)return;[S.sections[i],
 
 function go(){const i=$('ni');addItem(i.value,$('ns').value);const n=$('ni');n.value='';n.focus()}
 function tog(id){const i=S.items.find(x=>x.id===id);if(!i)return;i.done=!i.done;save();render();R.item(i)}
-function clearDone(){const ids=S.items.filter(i=>i.done).map(i=>i.id);S.items=S.items.filter(i=>!i.done);save();render();R.del(ids)}
-function addU(i){const u=S.usual[i];const it={id:uid(),sec:S.sections.some(s=>s.id===u.sec)?u.sec:S.sections[0].id,pt:u.pt,en:u.en||'',qty:1,price:u.price||0,note:'',done:false,t:Date.now()};S.items.push(it);save();render();R.item(it);say('+ '+u.pt)}
+function clearDone(){const gone=inCur().filter(i=>i.done);S.items=S.items.filter(i=>!gone.includes(i));save();render();R.del(gone)}
+function addU(i){const u=S.usual[i];const it=tagList({id:uid(),sec:S.sections.some(s=>s.id===u.sec)?u.sec:S.sections[0].id,pt:u.pt,en:u.en||'',qty:1,price:u.price||0,note:'',done:false,t:Date.now()});S.items.push(it);save();render();R.item(it);say('+ '+u.pt+' → '+listName(cur))}
 
 function edit(id){
   const i=S.items.find(x=>x.id===id),d=$('dlg');
@@ -237,6 +273,7 @@ function edit(id){
   d.innerHTML=`<label>Português</label><input id="e1" value="${esc(i.pt)}"><label>English</label><input id="e2" value="${esc(i.en)}">
   <div class="row"><div><label>Qtd · Qty</label><input id="e3" type="number" inputmode="numeric" min="1" step="1" value="${i.qty}"></div><div><label>Preço · Price (€)</label><input id="e4" type="number" inputmode="decimal" min="0" step="0.01" value="${i.price||''}"></div></div>
   <label>Secção · Aisle</label><select id="e5">${S.sections.map(s=>`<option value="${s.id}" ${s.id===i.sec?'selected':''}>${esc(secName(s))}</option>`).join('')}</select>
+  ${listIds().length>1?`<label>Lista · List</label><select id="e7">${listIds().map(l=>`<option value="${l}" ${l===lof(i)?'selected':''}>${esc(listName(l))}</option>`).join('')}</select>`:''}
   <label>Nota · Note</label><input id="e6" value="${esc(i.note)}">
   <div class="row" style="margin-top:14px"><button class="ghost" onclick="del('${id}')">🗑</button><button class="ghost" id="st">${isU?'★':'☆'}</button><button class="btn" style="flex:1" onclick="ok('${id}')">OK</button></div>`;
   d.dataset.u=isU?1:0;$('st').onclick=()=>{d.dataset.u=d.dataset.u==='1'?0:1;$('st').textContent=d.dataset.u==='1'?'★':'☆'};
@@ -246,12 +283,13 @@ function ok(id){
   if(!i){d.close();say('Este item foi apagado no outro telemóvel. · This item was deleted on the other phone.');return}
   const u0=JSON.stringify(S.usual),sec0=i.sec;
   i.pt=$('e1').value.trim()||i.pt;i.en=$('e2').value.trim();i.qty=Math.max(1,parseInt($('e3').value)||1);i.price=parseFloat(String($('e4').value).replace(',','.'))||0;i.sec=$('e5').value;i.note=$('e6').value.trim();
+  const l0=lof(i),l1=$('e7')?$('e7').value:l0;if(l1!==l0&&(l1==='main'||S.lists[l1])){if(l1==='main')delete i.l;else i.l=l1}
   const k=S.usual.findIndex(u=>norm(u.pt)===norm(i.pt));
   if(d.dataset.u==='1'){const u={pt:i.pt,en:i.en,sec:i.sec,price:i.price};k>=0?S.usual[k]=u:S.usual.push(u)}else if(k>=0)S.usual.splice(k,1);
   // moved to another aisle → remember it, so next time this item goes straight there (on both phones)
   const learnt=i.sec!==sec0;if(learnt)S.learn[norm(i.pt)]=i.sec;
-  save();d.close();render();R.item(i);if(JSON.stringify(S.usual)!==u0)R.field('usual');if(learnt)R.field('learn')}
-function del(id){S.items=S.items.filter(x=>x.id!==id);save();$('dlg').close();render();R.del([id])}
+  save();d.close();render();if(lof(i)!==l0)R.move(i,l0);else R.item(i);if(JSON.stringify(S.usual)!==u0)R.field('usual');if(learnt)R.field('learn')}
+function del(id){const gone=S.items.filter(x=>x.id===id);S.items=S.items.filter(x=>x.id!==id);save();$('dlg').close();render();R.del(gone)}
 
 function say(m,ms=6000){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',ms)}
 
@@ -321,6 +359,7 @@ render();
 /* ---------- Live sync (Firebase Firestore) ----------
    One Firestore document per shared list: lists/<random id>.
    Items are stored as a map keyed by item id, so two phones editing different items never overwrite each other.
+   Items of the extra lists live in a second map, xitems, which app versions without lists simply ignore.
    Firestore's own offline cache queues changes made without signal and sends them when back online. */
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,onSnapshot,setDoc,updateDoc,deleteField} from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
@@ -328,8 +367,10 @@ const app=initializeApp({apiKey:'AIzaSyD1IpABpldCYQWsV6pQJP3Tl5-5pTnheKo',authDo
 let db;try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){db=initializeFirestore(app,{})}
 
 const newId=()=>{const a='abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789',r=crypto.getRandomValues(new Uint8Array(24));return[...r].map(x=>a[x%a.length]).join('')};
-const clean=i=>({id:i.id,sec:i.sec,pt:i.pt,en:i.en||'',qty:i.qty||1,price:i.price||0,note:i.note||'',done:!!i.done,t:i.t||Date.now()});
-const toDoc=()=>({v:S.v||2,sections:S.sections,usual:S.usual,learn:S.learn,items:Object.fromEntries(S.items.map(i=>[i.id,clean(i)]))});
+const clean=i=>({id:i.id,sec:i.sec,pt:i.pt,en:i.en||'',qty:i.qty||1,price:i.price||0,note:i.note||'',done:!!i.done,t:i.t||Date.now(),...(i.l?{l:i.l}:{})});
+const path=(i,l=i.l)=>(l&&l!=='main'?'xitems.':'items.')+i.id;
+const byId=a=>Object.fromEntries(a.map(i=>[i.id,clean(i)]));
+const toDoc=()=>({v:S.v||2,sections:S.sections,usual:S.usual,learn:S.learn,lists:S.lists,items:byId(S.items.filter(i=>!i.l)),xitems:byId(S.items.filter(i=>i.l))});
 
 const m=location.hash.match(/[#&]l=([A-Za-z0-9]{20,})/);
 let id=localStorage.getItem('pd-list'),joined=false;
@@ -344,8 +385,12 @@ $('shr').style.display='block';
 
 const sy=$('sy');
 function fail(e){console.warn('sync',e);sy.className='';sy.textContent='○';sy.title='Sem sincronização · Not syncing: '+(e&&e.code||e)}
-R.item=i=>updateDoc(ref(),{['items.'+i.id]:clean(i)}).catch(fail);
-R.del=ids=>ids.length&&updateDoc(ref(),Object.fromEntries(ids.map(x=>['items.'+x,deleteField()]))).catch(fail);
+R.item=i=>updateDoc(ref(),{[path(i)]:clean(i)}).catch(fail);
+const gone=its=>Object.fromEntries(its.map(i=>[path(i),deleteField()]));
+R.del=its=>its.length&&updateDoc(ref(),gone(its)).catch(fail);
+R.list=l=>updateDoc(ref(),{['lists.'+l]:S.lists[l]}).catch(fail);
+R.delList=(l,its)=>updateDoc(ref(),{['lists.'+l]:deleteField(),...gone(its)}).catch(fail);
+R.move=(i,from)=>updateDoc(ref(),path(i)===path(i,from)?{[path(i)]:clean(i)}:{[path(i,from)]:deleteField(),[path(i)]:clean(i)}).catch(fail);
 R.field=k=>updateDoc(ref(),{[k]:S[k]}).catch(fail);
 
 let first=true,retried=false;
@@ -357,8 +402,11 @@ onSnapshot(ref(),{includeMetadataChanges:true},snap=>{
     if(!off&&!joined&&!snap.metadata.hasPendingWrites&&!retried){retried=true;setDoc(ref(),toDoc()).catch(fail);return}
     if(!off&&joined)say('Lista partilhada não encontrada. Peça o link outra vez. · Shared list not found.',10000);return}
   const d=snap.data();
-  S={v:d.v||1,sections:d.sections||S.sections,usual:d.usual||[],learn:d.learn||{},items:Object.values(d.items||{}).sort((a,b)=>(a.t||0)-(b.t||0))};
+  S={v:d.v||1,sections:d.sections||S.sections,usual:d.usual||[],learn:d.learn||{},lists:d.lists||{},items:[...Object.values(d.items||{}),...Object.values(d.xitems||{})].sort((a,b)=>(a.t||0)-(b.t||0))};
   if(!off&&migrate())say('Nova secção «Legumes · Vegetables» separada de «Frutas» ✓',6000);
+  // the other phone deleted the list you were looking at → back to the regular one. Only when the server
+  // confirms it: a snapshot taken just before a new list was saved doesn't have that list yet.
+  if(cur!=='main'&&!S.lists[cur]&&!off&&!snap.metadata.hasPendingWrites){setCur('main');say('Esta lista foi apagada. · This list was deleted.')}
   save();render(true);
   if(first&&joined&&!off){first=false;say('Ligado à lista partilhada ✓ · Joined the shared list')}
 },fail);
